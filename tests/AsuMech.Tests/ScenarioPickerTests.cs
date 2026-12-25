@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Linq;
 using AsuMech.Core.Game.Party;
 using AsuMech.Scenarios;
+using AsuMech.Scenarios.Top;
+using Newtonsoft.Json;
 using NUnit.Framework;
 
 namespace AsuMech.Tests;
@@ -76,6 +78,89 @@ public class ScenarioPickerTests
         picker.Select(scenario);
         Assert.That(picker.Waymark, Is.EqualTo(1));
     }
+
+    [Test]
+    public void ThePartyListOrderIsKeptPerFight()
+    {
+        var top = InZone(TopZone.Instance);
+        var picker = new ScenarioPicker();
+        picker.Select(top);
+        Assert.That(picker.ListOrderIn(TopZone.Instance), Is.Null);
+        picker.SelectListOrder(TopPartyListOrders.G1G2);
+        picker.Select(NotTop);
+        Assert.That(picker.ListOrderIn(NotTop.Phase.Zone), Is.Null);
+        Assert.That(picker.ListOrderIn(TopZone.Instance), Is.EqualTo(TopPartyListOrders.G1G2));
+        picker.Select(top);
+        picker.SelectListOrder(null);
+        Assert.That(picker.ListOrderIn(TopZone.Instance), Is.Null);
+    }
+
+    [Test]
+    public void NoFightMeansTheDefaultPartyListOrder()
+    {
+        var picker = new ScenarioPicker();
+        picker.Select(InZone(TopZone.Instance));
+        picker.SelectListOrder(TopPartyListOrders.G1G2);
+        Assert.That(picker.ListOrderIn(null), Is.Null);
+    }
+
+    [Test]
+    public void AFightTakesOnlyThePartyListOrdersItOffers()
+    {
+        var picker = new ScenarioPicker();
+        picker.Select(NotTop);
+        picker.SelectListOrder(TopPartyListOrders.G1G2);
+        Assert.That(picker.ListOrderIn(NotTop.Phase.Zone), Is.Null);
+    }
+
+    [Test]
+    public void AGuestKeepsTheirOwnPartyListOrder()
+    {
+        var picker = new ScenarioPicker();
+        picker.Select(InZone(TopZone.Instance));
+        picker.SelectListOrder(TopPartyListOrders.G1G2);
+        picker.Reconcile(inSession: true, guest: true);
+        Assert.That(picker.ListOrderIn(TopZone.Instance), Is.EqualTo(TopPartyListOrders.G1G2));
+    }
+
+    [Test]
+    public void ThePartyListOrderComesBackInTheNextSession()
+    {
+        var config = new Configuration();
+        var saves = 0;
+        var picker = new ScenarioPicker(null, config.Picks, () => saves++);
+        picker.Select(InZone(TopZone.Instance));
+        picker.SelectListOrder(TopPartyListOrders.G1G2);
+        Assert.That(saves, Is.EqualTo(1));
+        Assert.That(new ScenarioPicker(null, Reload(config).Picks).ListOrderIn(TopZone.Instance), Is.EqualTo(TopPartyListOrders.G1G2));
+
+        picker.SelectListOrder(null);
+        Assert.That(saves, Is.EqualTo(2));
+        Assert.That(new ScenarioPicker(null, Reload(config).Picks).ListOrderIn(TopZone.Instance), Is.Null);
+    }
+
+    [Test]
+    public void APartyListOrderThatNoLongerExistsFallsBackToTheDefault()
+    {
+        var picks = new PickMemory();
+        picks.PartyListOrders[TopZone.Instance.Name] = "an order that was removed";
+        Assert.That(new ScenarioPicker(null, picks).ListOrderIn(TopZone.Instance), Is.Null);
+    }
+
+    [Test]
+    public void AConfigFromBeforePartyListOrdersOpensOnTheDefault()
+    {
+        var config = JsonConvert.DeserializeObject<Configuration>("""{ "Picks": { "Role": 5, "Strats": {}, "FightStrats": {} } }""")!;
+        var picker = new ScenarioPicker(null, config.Picks);
+        Assert.That(picker.RoleOverride, Is.EqualTo(PartyRole.MeleeDpsB));
+        Assert.That(picker.ListOrderIn(TopZone.Instance), Is.Null);
+    }
+
+    private static Configuration Reload(Configuration config)
+        => JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(config))!;
+
+    private static IScenario InZone(IZone zone) => Catalog.Scenarios.First(s => s.Phase.Zone == zone);
+    private static IScenario NotTop => Catalog.Scenarios.First(s => s.Phase.Zone != TopZone.Instance);
 
     [Test]
     public void SessionDropsTheRoleAndGuestDropsTheStratUntilItEnds()

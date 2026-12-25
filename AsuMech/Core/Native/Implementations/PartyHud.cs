@@ -2,10 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AsuMech.Core.SimObjects;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.Agent;
+using Dalamud.Game.Agent.AgentArgTypes;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Client.UI.Arrays;
 using GroupPartyMember = FFXIVClientStructs.FFXIV.Client.Game.Group.PartyMember;
+using AgentId = Dalamud.Game.Agent.AgentId;
 using AsuMech.Core.Native.Interfaces;
 using AsuMech.Core.Native.Implementations.Interop;
 using AsuMech.Core.Native.Implementations.Pointers;
@@ -29,6 +36,8 @@ internal sealed unsafe class PartyHud : IPartyHud
     private readonly List<(uint EntityId, byte ClassJob, byte Level)> roster = new();
     private bool ownsRoster;
     private UpdatePartyPacket realParty;
+    private int playerIndex;
+    private bool placesPlayer;
 
     public void Refresh(SimParty party)
     {
@@ -51,11 +60,47 @@ internal sealed unsafe class PartyHud : IPartyHud
             {
                 realParty = SnapshotPacket(ref gm->MainGroup);
                 ownsRoster = true;
+                WatchPlayerRow();
             }
-            SendRoster(members, realParty);
+            playerIndex = Math.Max(party.Player is { } p ? members.IndexOf((nint)p.BattleCharaPtr()) : 0, 0);
+            SendRoster(members, leader: playerIndex, realParty);
             sentRoster.Clear();
             sentRoster.AddRange(roster);
         }
+        placesPlayer = party.ListOrder is not null;
+    }
+
+    // The client places the other members by their slot in the packet, but puts the local player's
+    // own row at the top on every HUD update, over whoever is in the first slot. Index is what the
+    // client's own lookups by row read; DisplayRow is where the addon draws it.
+    private void WatchPlayerRow()
+    {
+        Plugin.AgentLifecycle.RegisterListener(AgentEvent.PostUpdate, AgentId.Hud, PlacePlayerIndex);
+        Plugin.AddonLifecycle.RegisterListener(AddonEvent.PreRequestedUpdate, "_PartyList", PlacePlayerDisplayRow);
+    }
+
+    private void UnwatchPlayerRow()
+    {
+        Plugin.AgentLifecycle.UnregisterListener(AgentEvent.PostUpdate, AgentId.Hud, PlacePlayerIndex);
+        Plugin.AddonLifecycle.UnregisterListener(AddonEvent.PreRequestedUpdate, "_PartyList", PlacePlayerDisplayRow);
+    }
+
+    private void PlacePlayerIndex(AgentEvent type, AgentArgs args)
+    {
+        var hud = AgentHUD.Instance();
+        if (!placesPlayer || hud == null || hud->PartyMemberCount != sentRoster.Count) return;
+        var player = Plugin.ObjectTable.LocalPlayer?.EntityId ?? 0;
+        for (var i = 0; i < Math.Min((int)hud->PartyMemberCount, hud->PartyMembers.Length); i++)
+            if (hud->PartyMembers[i].EntityId == player) hud->PartyMembers[i].Index = (byte)playerIndex;
+    }
+
+    private void PlacePlayerDisplayRow(AddonEvent type, AddonArgs args)
+    {
+        var list = PartyListNumberArray.Instance();
+        if (!placesPlayer || list == null || list->PartyListCount != sentRoster.Count) return;
+        var player = Plugin.ObjectTable.LocalPlayer?.EntityId ?? 0;
+        for (var i = 0; i < list->PartyMembers.Length; i++)
+            if (list->PartyMembers[i].EntityId == player) list->PartyMembers[i].DisplayRow = playerIndex;
     }
 
     public void Clear()
@@ -63,16 +108,16 @@ internal sealed unsafe class PartyHud : IPartyHud
         if (!ownsRoster) return;
         ownsRoster = false;
         sentRoster.Clear();
+        UnwatchPlayerRow();
         var packet = realParty;
         PacketDispatcherPointers.HandleUpdatePartyPacket(0, &packet, 0);
         realParty = default;
     }
 
-    // The player first, then the bots in role order: the slot order the player sees.
     private static List<nint> OrderedMembers(SimParty party)
     {
         var list = new List<nint>();
-        foreach (var member in party.AllMembers().OrderBy(m => m is SimNpc ? 1 : 0))
+        foreach (var member in party.ListedMembers())
         {
             var bc = member.BattleCharaPtr();
             if (bc != null) list.Add((nint)bc);
@@ -80,7 +125,7 @@ internal sealed unsafe class PartyHud : IPartyHud
         return list;
     }
 
-    private void SendRoster(List<nint> members, in UpdatePartyPacket real)
+    private void SendRoster(List<nint> members, int leader, in UpdatePartyPacket real)
     {
         var packet = new UpdatePartyPacket();
         var entries = (UpdatePartyPacketMember*)&packet;
@@ -88,7 +133,7 @@ internal sealed unsafe class PartyHud : IPartyHud
         for (var i = 0; i < count; i++)
             WriteEntry(&entries[i], (BattleChara*)members[i]);
         packet.MemberCount = (byte)count;
-        packet.LeaderIndex = 0;
+        packet.LeaderIndex = (byte)leader;
         packet.PartyId = real.PartyId != 0 ? real.PartyId : SimPartyId;
         packet.PartyId_2 = real.PartyId_2 != 0 ? real.PartyId_2 : SimPartyId;
         PacketDispatcherPointers.HandleUpdatePartyPacket(0, &packet, 0);

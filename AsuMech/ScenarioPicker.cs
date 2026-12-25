@@ -161,6 +161,21 @@ public sealed class ScenarioPicker
         waymarkMemory[Scenario.Phase.Zone] = index;
     }
 
+    // Null is the default order. Each client's own choice, a guest's too: it only changes their screen.
+    public PartyListOrder? ListOrderIn(IZone? zone)
+        => zone is not null && picks.PartyListOrders.TryGetValue(zone.Name, out var name)
+            ? zone.PartyListOrders.FirstOrDefault(o => o.Name == name)
+            : null;
+
+    public void SelectListOrder(PartyListOrder? order)
+    {
+        if (Scenario?.Phase.Zone is not { } zone) return;
+        if (order is null) picks.PartyListOrders.Remove(zone.Name);
+        else if (zone.PartyListOrders.Contains(order)) picks.PartyListOrders[zone.Name] = order.Name;
+        else return;
+        savePicks?.Invoke();
+    }
+
     public static IReadOnlyList<string> StratGroups(IScenario scenario)
     {
         var groups = new List<string>();

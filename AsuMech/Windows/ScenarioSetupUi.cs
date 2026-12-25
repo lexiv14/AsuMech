@@ -112,6 +112,20 @@ internal static class ScenarioSetupUi
         if (importError.Length > 0) ImGui.TextDisabled(importError);
     }
 
+    // Hidden unless the fight offers an order besides the default. Applies at once, also mid-run.
+    internal static void DrawListOrderSelector(ScenarioPicker picker)
+    {
+        if (picker.Scenario?.Phase.Zone is not { PartyListOrders: { Count: > 0 } orders } zone) return;
+        var labels = orders.Select(o => o.Name).Prepend("Default").ToArray();
+        var idx = picker.ListOrderIn(zone) is { } current ? orders.ToList().IndexOf(current) + 1 : 0;
+        SettingsGrid.Row("Party list:");
+        ImGui.SetNextItemWidth(DropdownWidth * ImGuiHelpers.GlobalScale);
+        if (ImGui.Combo("##party-list-order", ref idx, labels, labels.Length))
+            picker.SelectListOrder(idx == 0 ? null : orders[idx - 1]);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("The order of your party list, on your screen only. Default: you first, then the others by role. In any other order, clicking your own row doesn't target you.");
+    }
+
     private static string importError = "";
 
     private static void Choose(ScenarioPicker picker, int index)
@@ -152,6 +166,7 @@ internal static class ScenarioSetupUi
         if (!inSession) DrawRoleSelector(picker);
         DrawStratSelector(picker, guest);
         DrawWaymarkSelector(picker, guest);
+        DrawListOrderSelector(picker);
         SettingsGrid.End();
     }
 }

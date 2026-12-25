@@ -174,6 +174,15 @@ public sealed partial class SimParty : ISimObject
             if (slots[i] is { } m) yield return m;
     }
 
+    // Null lists the local player first, then the rest by role.
+    public PartyListOrder? ListOrder { get; set; }
+
+    // AllMembers in the order the party list shows them.
+    internal IEnumerable<SimCharacter> ListedMembers()
+        => ListOrder is { } order
+            ? order.Roles.Select(Get).OfType<SimCharacter>()
+            : AllMembers().OrderBy(m => m is SimPlayer ? 0 : 1);
+
     public bool IsAlive
     {
         get

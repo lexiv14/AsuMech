@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using AsuMech.Core.Game;
+using AsuMech.Core.Game.Party;
 using AsuMech.Core.Map;
 using AsuMech.Core.SimObjects;
 using static AsuMech.Scenarios.Top.TopConstants;
@@ -58,6 +59,8 @@ public sealed class TopZone : IZone
         ]),
         new WaymarkLayout("Ring", Core.Game.WaymarkPresets.Ring(13.63f)),
     ];
+
+    public IReadOnlyList<PartyListOrder> PartyListOrders { get; } = [TopPartyListOrders.G1G2];
 
     public DutyInitData DutyInitData => TopReplayData.DutyInitData;
 
